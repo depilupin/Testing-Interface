@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Module Finder — API Test Interface</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="page">
+    <!-- Top Connection & Health Bar -->
+    <header class="conn-bar">
+      <div class="conn-row">
+        <div class="conn-title">
+          <strong>Module Finder</strong>
+          <span class="sep">/</span>
+          <span class="muted">API Test Interface</span>
+        </div>
+
+        <div class="conn-fields">
+          <label class="inline-field">
+            <span>Base URL</span>
+            <input type="text" id="cfgBaseUrl" class="mono" placeholder="http://localhost (empty = same-origin)" />
+          </label>
+          <label class="inline-field sm">
+            <span>Prefix</span>
+            <input type="text" id="cfgPrefix" class="mono" placeholder="localtest" />
+          </label>
+          <label class="inline-field sm">
+            <span>X-API-Key</span>
+            <input type="text" id="cfgApiKey" class="mono" placeholder="12345" />
+          </label>
+          <label class="inline-field xs">
+            <span>Max Scans</span>
+            <input type="number" id="cfgMaxScans" class="mono" min="1" max="128" />
+          </label>
+        </div>
+
+        <div class="conn-actions">
+          <button type="button" class="btn" id="healthCheckBtn" title="GET /health">
+            <span class="dot unknown" id="healthDot"></span>
+            <span id="healthText">Check /health</span>
+          </button>
+          <select id="pollIntervalSelect" title="Auto-poll GET /<prefix>/status">
+            <option value="0">Poll: Off</option>
+            <option value="2000">Poll: 2s</option>
+            <option value="5000" selected>Poll: 5s</option>
+            <option value="10000">Poll: 10s</option>
+          </select>
+          <button type="button" class="btn" id="refreshBtn" title="Refresh status (R)">Refresh</button>
+        </div>
+      </div>
+
+      <!-- Error / Connection Notice -->
+      <div class="notice error" id="connectionError" hidden>
+        <span id="connectionErrorMsg"></span>
+        <div class="notice-actions">
+          <button type="button" class="btn btn-sm" id="useSameOriginBtn">Use Same-Origin</button>
+          <button type="button" class="btn btn-sm" id="retryHealthBtn">Retry</button>
+        </div>
+      </div>
+
+      <!-- Horizontal Protocol Tabs -->
+      <nav class="tabs" aria-label="Protocol endpoints">
+        <button type="button" class="tab active" data-tab="status">
+          Status <span class="tab-meta mono" id="tabStatusCount">0/1</span>
+        </button>
+        <button type="button" class="tab" data-tab="batch">
+          Batch Request <span class="tab-method post">POST</span>
+        </button>
+        <button type="button" class="tab" data-tab="results">
+          Results (batch-get) <span class="tab-meta mono" id="tabResultsCount">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="delete">
+          Delete <span class="tab-method del">DELETE</span>
+        </button>
+        <button type="button" class="tab" data-tab="logs">
+          Request Log <span class="tab-meta mono" id="tabLogsCount">0</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="main">
+      <!-- =================================================================
+           TAB 1: STATUS (GET /<prefix>/status)
+           ================================================================= -->
+      <section class="panel-view active" id="tab-status">
+        <div class="bar-between">
+          <div class="row-gap">
+            <label class="inline-label" for="statusBatchSelect">batch_id:</label>
+            <select id="statusBatchSelect" class="mono">
+              <option value="">All batches</option>
+            </select>
+            <input type="text" id="statusBatchInput" class="mono" placeholder="Filter by batch_id..." />
+            <label class="inline-label" for="statusLimitInput">limit:</label>
+            <input type="number" id="statusLimitInput" class="mono" value="500" min="1" max="2000" style="width:5.5rem;" title="Max recent scans to inspect (1..2000)" />
+            <button type="button" class="btn" id="statusFilterApplyBtn">Apply</button>
+            <button type="button" class="btn btn-ghost" id="statusFilterClearBtn" hidden>Clear</button>
+          </div>
+          <div class="row-gap">
+            <span class="muted mono" id="statusSyncedAt">Not synced</span>
+            <label class="check-inline">
+              <input type="checkbox" id="statusRawToggle" />
+              <span>Raw JSON</span>
+            </label>
+            <button type="button" class="btn btn-ghost" id="copyStatusCurlBtn">Copy cURL</button>
+          </div>
+        </div>
+
+        <!-- Compact Summary Strip -->
+        <div class="summary-strip mono">
+          <div class="stat-item"><span>Running:</span> <strong id="cntRunning">0</strong> <span class="muted" id="cntCapacity">/ 1</span></div>
+          <div class="stat-item"><span>Queued (left):</span> <strong id="cntLeft">0</strong></div>
+          <div class="stat-item"><span>Done:</span> <strong id="cntDone">0</strong></div>
+          <div class="stat-item"><span>Failed:</span> <strong id="cntFailed">0</strong></div>
+        </div>
+
+        <!-- Optional Raw JSON Output -->
+        <pre class="code-box mono" id="statusRawJson" hidden></pre>
+
+        <!-- Running Scans -->
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Running</h2>
+          </div>
+          <div id="runningList" class="stack">
+            <div class="empty-box">No running scans.</div>
+          </div>
+        </div>
+
+        <!-- Queued Scans -->
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Queued (left)</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pos</th>
+                  <th>Target</th>
+                  <th>Mode</th>
+                  <th>Batch ID</th>
+                  <th>Scan ID</th>
+                  <th>Waiting</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="leftTbody">
+                <tr><td colspan="7" class="empty-cell">No queued scans.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Completed Scans -->
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Completed (done)</h2>
+            <div class="row-gap">
+              <button type="button" class="btn btn-sm" id="streamAllDoneBtn">Stream All</button>
+              <button type="button" class="btn btn-sm" id="streamAllPrivateBtn">Stream Private</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>Mode</th>
+                  <th>Batch ID</th>
+                  <th>Scan ID</th>
+                  <th>Duration / Time</th>
+                  <th>Stream Results</th>
+                </tr>
+              </thead>
+              <tbody id="doneTbody">
+                <tr><td colspan="6" class="empty-cell">No completed scans.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Failed Scans -->
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Failed</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>Mode</th>
+                  <th>Scan ID</th>
+                  <th>Error / Detail</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="failedTbody">
+                <tr><td colspan="5" class="empty-cell">No failed scans.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 2: BATCH REQUEST (POST /<prefix>/batch-request)
+           ================================================================= -->
+      <section class="panel-view" id="tab-batch">
+        <div class="two-col">
+          <!-- Request Builder -->
+          <div class="box">
+            <div class="box-head">
+              <h2>POST <span class="mono" id="batchEndpointLabel">/localtest/batch-request</span></h2>
+              <div class="row-gap">
+                <button type="button" class="btn btn-sm btn-ghost" id="loadSampleBtn">Load Example</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="clearBatchFormBtn">Clear</button>
+              </div>
+            </div>
+
+            <form id="batchForm" class="form-stack">
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="batchMode">mode</label>
+                  <select id="batchMode" class="mono">
+                    <option value="domain">domain (1 scan per domain, full recon)</option>
+                    <option value="alive_hosts">alive_hosts (1 scan for host list)</option>
+                    <option value="urls">urls (1 scan for direct URL list)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="batchProfile">profile</label>
+                  <select id="batchProfile" class="mono">
+                    <option value="standard">standard (default)</option>
+                    <option value="lean">lean (low concurrency, 2-4 GB hosts)</option>
+                    <option value="">omit (server default)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="batchPriority">priority (0..9, higher leaves queue first)</label>
+                  <input type="number" id="batchPriority" class="mono" min="0" max="9" value="0" />
+                </div>
+                <div class="field">
+                  <label for="batchMaxHours">max_hours (optional, max 336, default 48)</label>
+                  <input type="number" id="batchMaxHours" class="mono" min="0.1" max="336" step="0.5" placeholder="default (48)" />
+                </div>
+              </div>
+
+              <div class="field">
+                <label>parsers (leave all unchecked for default = all parsers)</label>
+                <div class="row-gap mono" id="parsersCheckboxes">
+                  <label class="check-inline"><input type="checkbox" value="js" /><span>js</span></label>
+                  <label class="check-inline"><input type="checkbox" value="php" /><span>php</span></label>
+                  <label class="check-inline"><input type="checkbox" value="python" /><span>python</span></label>
+                  <label class="check-inline"><input type="checkbox" value="java" /><span>java</span></label>
+                  <label class="check-inline"><input type="checkbox" value="wp" /><span>wp</span></label>
+                  <label class="check-inline"><input type="checkbox" value="ecosystem" /><span>ecosystem</span></label>
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="field-top">
+                  <label for="batchTargets">targets (1–10,000, one per line) <span class="muted mono" id="targetCountText">0</span></label>
+                  <div class="row-gap">
+                    <button type="button" class="link-btn" id="dedupeTargetsBtn">Deduplicate</button>
+                    <label class="link-btn">
+                      Import .txt
+                      <input type="file" id="targetsFileInput" accept=".txt,.csv,.list" hidden />
+                    </label>
+                  </div>
+                </div>
+                <textarea id="batchTargets" rows="6" class="mono" placeholder="example.com&#10;target2.com"></textarea>
+              </div>
+
+              <div class="field" id="excludeFieldWrap">
+                <label for="batchExclude">exclude_hosts (exact or wildcard, one per line or comma-separated)</label>
+                <textarea id="batchExclude" rows="2" class="mono" placeholder="*.staging.example.com"></textarea>
+              </div>
+
+              <div class="field">
+                <div class="field-top">
+                  <label>headers (sent to targets only; never to public registries)</label>
+                  <div class="row-gap">
+                    <button type="button" class="link-btn" id="addBountyHeaderBtn">+ X-Bug-Bounty</button>
+                    <button type="button" class="link-btn" id="addHeaderBtn">+ Add Header</button>
+                  </div>
+                </div>
+                <div id="headersContainer" class="stack-sm"></div>
+              </div>
+
+              <div class="field">
+                <label class="check-inline">
+                  <input type="checkbox" id="batchRawToggle" />
+                  <span>Edit raw JSON payload directly</span>
+                </label>
+                <textarea id="batchRawInput" rows="8" class="mono" hidden></textarea>
+              </div>
+
+              <div class="row-gap">
+                <button type="submit" class="btn btn-primary" id="submitBatchBtn">Send Batch Request</button>
+                <button type="button" class="btn" id="copyBatchCurlBtn">Copy cURL</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Live Preview, Response & History -->
+          <div class="stack">
+            <div class="box">
+              <div class="box-head">
+                <h2>Request Preview</h2>
+                <div class="row-gap">
+                  <button type="button" class="btn btn-sm active-toggle" data-preview="curl">cURL</button>
+                  <button type="button" class="btn btn-sm" data-preview="json">JSON</button>
+                </div>
+              </div>
+              <pre class="code-box mono" id="batchPreviewBox"></pre>
+            </div>
+
+            <div class="box">
+              <div class="box-head">
+                <h2>Last Response <span class="mono" id="batchRespStatus"></span></h2>
+                <button type="button" class="btn btn-sm" id="batchRespMonitorBtn" hidden>Monitor Batch</button>
+              </div>
+              <pre class="code-box mono" id="batchRespBox">No request sent yet.</pre>
+            </div>
+
+            <div class="box">
+              <div class="box-head">
+                <h2>Recent Batches</h2>
+                <button type="button" class="btn btn-sm btn-ghost" id="clearHistoryBtn">Clear</button>
+              </div>
+              <div id="batchHistoryBox" class="stack-sm">
+                <div class="muted">None yet.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 3: RESULTS (GET /<prefix>/batch-get)
+           ================================================================= -->
+      <section class="panel-view" id="tab-results">
+        <div class="box">
+          <div class="query-bar">
+            <label class="inline-field sm">
+              <span>Scope</span>
+              <select id="resScopeType" class="mono">
+                <option value="all">All completed</option>
+                <option value="batch_id">batch_id</option>
+                <option value="target">target</option>
+                <option value="scan_id">scan_id</option>
+              </select>
+            </label>
+
+            <label class="inline-field grow" id="resScopeValWrap" hidden>
+              <span id="resScopeValLabel">Value</span>
+              <input type="text" id="resScopeVal" class="mono" list="resScopeSuggestions" placeholder="Enter ID or target..." />
+              <datalist id="resScopeSuggestions"></datalist>
+            </label>
+
+            <label class="inline-field sm">
+              <span>only</span>
+              <select id="resOnly" class="mono">
+                <option value="all">all</option>
+                <option value="private">private</option>
+                <option value="failures">failures</option>
+              </select>
+            </label>
+
+            <div class="row-gap">
+              <button type="button" class="btn btn-primary" id="streamBtn">Stream</button>
+              <button type="button" class="btn btn-danger" id="abortStreamBtn" hidden>Abort</button>
+              <button type="button" class="btn btn-ghost" id="copyGetCurlBtn">Copy cURL</button>
+              <select id="exportSelect" title="Export filtered rows">
+                <option value="">Export...</option>
+                <option value="jsonl">JSONL (.jsonl)</option>
+                <option value="json">JSON (.json)</option>
+                <option value="csv">CSV (.csv)</option>
+                <option value="md">Markdown (.md)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="stream-meta mono" id="streamMetaBar" hidden>
+            <span id="streamStatusMsg">Ready</span>
+            <label class="check-inline">
+              <input type="checkbox" id="resRawToggle" />
+              <span>Raw NDJSON</span>
+            </label>
+          </div>
+
+          <!-- 409 Conflict Notice -->
+          <div class="notice warn" id="conflictNotice" hidden>
+            <span id="conflictText">409 Conflict: Scan is still running or queued.</span>
+            <div class="notice-actions">
+              <button type="button" class="btn btn-sm" id="conflictFailuresBtn">Fetch only=failures</button>
+              <button type="button" class="btn btn-sm" id="conflictStatusBtn">Open Status</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Raw NDJSON View -->
+        <pre class="code-box mono tall" id="resRawBox" hidden></pre>
+
+        <!-- Client-side Filter Bar -->
+        <div class="filter-row" id="resFilterBar">
+          <input type="text" id="resSearch" class="grow" placeholder="Search package, CVE, GHSA, target, endpoint, reason..." />
+          <select id="resTierFilter">
+            <option value="">All Tiers</option>
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+            <option value="INFO">INFO</option>
+          </select>
+          <select id="resVisFilter">
+            <option value="">All Visibility</option>
+            <option value="private">Private only</option>
+            <option value="public">Public only</option>
+          </select>
+          <select id="resEcoFilter"><option value="">All Ecosystems</option></select>
+          <select id="resTargetFilter"><option value="">All Targets</option></select>
+          <select id="resSort">
+            <option value="riskDesc">Sort: Risk ↓</option>
+            <option value="epssDesc">Sort: EPSS ↓</option>
+            <option value="vulnDesc">Sort: Vulns ↓</option>
+            <option value="nameAsc">Sort: Name A–Z</option>
+          </select>
+          <label class="check-inline"><input type="checkbox" id="resHasExploit" /><span>Exploit-DB</span></label>
+          <label class="check-inline"><input type="checkbox" id="resHasVuln" /><span>Has Vulns</span></label>
+          <button type="button" class="btn btn-sm btn-ghost" id="resResetFiltersBtn">Reset</button>
+          <span class="mono muted" id="resRowCount">0 rows</span>
+        </div>
+
+        <!-- Results Table (click any row to expand details inline) -->
+        <div class="table-wrap">
+          <table id="resultsTable">
+            <thead id="resThead">
+              <tr>
+                <th>Risk</th>
+                <th>Dependency / Package</th>
+                <th>Ecosystem</th>
+                <th>Classification</th>
+                <th>Target & Endpoint</th>
+                <th>Vulns / Exploit-DB / EPSS</th>
+              </tr>
+            </thead>
+            <tbody id="resTbody">
+              <tr><td colspan="6" class="empty-cell">Click <strong>Stream</strong> to fetch results from <code>GET /&lt;prefix&gt;/batch-get</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 4: DELETE (DELETE /<prefix>/delete)
+           ================================================================= -->
+      <section class="panel-view" id="tab-delete">
+        <div class="two-col">
+          <div class="box">
+            <div class="box-head">
+              <h2>DELETE <span class="mono" id="deleteEndpointLabel">/localtest/delete</span></h2>
+            </div>
+
+            <div class="form-stack">
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="delScanId">scan_id (optional — delete one scan)</label>
+                  <input type="text" id="delScanId" class="mono" list="delScanSuggestions" placeholder="leave blank for all finished" />
+                  <datalist id="delScanSuggestions"></datalist>
+                </div>
+                <div class="field">
+                  <label for="delBatchId">batch_id (optional — delete a batch)</label>
+                  <input type="text" id="delBatchId" class="mono" list="delBatchSuggestions" placeholder="leave blank for all finished" />
+                  <datalist id="delBatchSuggestions"></datalist>
+                </div>
+              </div>
+
+              <label class="check-block">
+                <input type="checkbox" id="delIncludeCache" />
+                <div>
+                  <strong class="mono">include_cache=true</strong>
+                  <div class="muted">Also wipes <code>.cache/</code> (<code>registry_cache.db</code>, <code>vuln_feeds.db</code>).</div>
+                </div>
+              </label>
+
+              <label class="check-block warn">
+                <input type="checkbox" id="delForce" />
+                <div>
+                  <strong class="mono">force=true</strong>
+                  <div class="muted">Cancel running scans and delete all scan outputs.</div>
+                </div>
+              </label>
+
+              <label class="check-inline" id="delForceConfirmWrap" hidden>
+                <input type="checkbox" id="delForceConfirm" />
+                <span>Confirm cancelling running scans (<code>force=true</code>)</span>
+              </label>
+
+              <div class="field">
+                <label>cURL Preview</label>
+                <pre class="code-box mono" id="deleteCurlPreview"></pre>
+              </div>
+
+              <div class="row-gap">
+                <button type="button" class="btn btn-danger" id="runDeleteBtn">Send DELETE Request</button>
+                <button type="button" class="btn" id="copyDeleteCurlBtn">Copy cURL</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="box">
+            <div class="box-head">
+              <h2>Response <span class="mono" id="deleteRespStatus"></span></h2>
+            </div>
+            <div id="deleteSummary" class="summary-strip mono" hidden></div>
+            <pre class="code-box mono" id="deleteRespBox">No delete request sent yet.</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 5: REQUEST LOG
+           ================================================================= -->
+      <section class="panel-view" id="tab-logs">
+        <div class="bar-between">
+          <div class="muted">All HTTP requests sent from this page. Click any row to inspect response body.</div>
+          <button type="button" class="btn btn-sm" id="clearLogsBtn">Clear Log</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Method</th>
+                <th>Path</th>
+                <th>Status</th>
+                <th>Duration</th>
+                <th>Size</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="logsTbody">
+              <tr><td colspan="7" class="empty-cell">No requests recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script defer src="./app.js"></script>
+</body>
+</html>
