@@ -33,6 +33,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   /* Scales smoothly from 15px on laptops up to 21px on wide/HiDPI displays */
   font-size: clamp(15px, 0.65vw + 5px, 21px);

@@ -20,6 +20,7 @@
 
   const state = {
     config: loadConfig(),
+    hasProxy: false,
     activeTab: 'status',
     statusData: null,
     statusBatchId: '',
@@ -203,10 +204,21 @@
   // =========================================================================
   // Core HTTP Client
   // =========================================================================
+  function buildFetchTarget(path, headers) {
+    const p = path.startsWith('/') ? path : `/${path}`;
+    if (state.hasProxy) {
+      if (state.config.baseUrl) {
+        headers['X-Proxy-Target'] = state.config.baseUrl;
+      }
+      return p;
+    }
+    return fullUrl(p);
+  }
+
   async function apiFetch(method, path, { body = null, auth = true, signal = null } = {}) {
-    const url = fullUrl(path);
     const headers = {};
     if (auth && state.config.apiKey) headers['X-API-Key'] = state.config.apiKey;
+    const url = buildFetchTarget(path, headers);
     let payload = null;
     if (body !== null && body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -771,7 +783,6 @@
     }
 
     const path = buildBatchGetPath();
-    const url = fullUrl(path);
     const curl = buildCurl('GET', path, null, true);
 
     const ctrl = new AbortController();
@@ -791,6 +802,7 @@
     try {
       const headers = {};
       if (state.config.apiKey) headers['X-API-Key'] = state.config.apiKey;
+      const url = buildFetchTarget(path, headers);
       const resp = await fetch(url, { method: 'GET', headers, signal: ctrl.signal });
       const ms = Math.round(performance.now() - t0);
 
@@ -1565,13 +1577,29 @@
     });
   }
 
-  function init() {
+  async function detectProxy() {
+    if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') {
+      state.hasProxy = false;
+      return;
+    }
+    try {
+      const resp = await fetch('/__proxy_ping', { cache: 'no-store' });
+      if (resp.ok) {
+        const data = await resp.json();
+        state.hasProxy = data?.proxy === true;
+      }
+    } catch {
+      state.hasProxy = false;
+    }
+  }
+
+  async function init() {
     syncConfigInputs();
     renderBatchHistory();
     wireEvents();
-    checkHealth().then((ok) => {
-      if (ok) fetchStatus();
-    });
+    await detectProxy();
+    const ok = await checkHealth();
+    if (ok) fetchStatus();
     startPolling();
   }
 
