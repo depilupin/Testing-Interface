@@ -1,8 +1,8 @@
 # How to Run
 
-1. Make sure your Module Finder API server is running (default: `http://localhost:80`).
+1. Make sure your Module Finder API server is running on `http://127.0.0.1:8001`.
 
-2. Start the web interface:
+2. Start the Node server:
    ```bash
    node serve.mjs
    ```
@@ -11,17 +11,3 @@
    ```
    http://localhost:3000
    ```
-
-## Optional Overrides
-
-If your API is on a different URL or you want a different UI port:
-
-```bash
-PORT=8080 API_URL=http://localhost:80 node serve.mjs
-```
-
-Default settings in the top bar (editable anytime):
-- **Base URL**: *(leave blank — `serve.mjs` forwards requests to `API_URL`)*
-- **Prefix**: `localtest`
-- **X-API-Key**: `12345`
-- **Max Scans**: `1`
